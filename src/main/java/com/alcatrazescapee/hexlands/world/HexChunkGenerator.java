@@ -31,6 +31,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 public class HexChunkGenerator extends NoiseBasedChunkGenerator {
@@ -74,57 +75,54 @@ public class HexChunkGenerator extends NoiseBasedChunkGenerator {
     }
 
     @Override
-    public CompletableFuture<ChunkAccess> buildTerrain(ChunkAccess chunk, Blender blender, RandomState randomState, StructureManager structureManager, BiomeManager biomeManager, @org.jspecify.annotations.Nullable WorldGenRegion carverBiomeRegion, Set<Holder<Biome>> possibleBiomes) {
+    public CompletableFuture<ChunkAccess> buildTerrain(ChunkAccess chunkx, Blender blender, RandomState randomState, StructureManager structureManager, @org.jspecify.annotations.Nullable WorldGenRegion carverBiomeRegion, Set<Holder<Biome>> possibleBiomes) {
         HexRandomState.modify(randomState, this.settings.value(), this.hexSettings);
-        return super.buildTerrain(chunk, blender, randomState, structureManager, biomeManager, carverBiomeRegion, possibleBiomes);
-    }
-
-    @Override
-    protected void buildSurface(ChunkAccess chunk, NoiseChunk noiseChunk, RandomState randomState, BiomeManager biomeManager, Set<Holder<Biome>> possibleBiomes, MaterialRule materialRule) {
-        super.buildSurface(chunk, noiseChunk, randomState, biomeManager, possibleBiomes, materialRule);
-
-        applyAtHexBorders(chunk, randomState, noiseChunk, (cursor, placed) -> {
-            // Bottom Border
-            for (int y = placed.minY; y <= placed.borderMinY; y++) {
-                final Block block = chunk.getBlockState(cursor.setY(y)).getBlock();
-                if (block != Blocks.BEDROCK) {
-                    chunk.setBlockState(cursor, placed.borderMinState);
+        return super.buildTerrain(chunkx, blender, randomState, structureManager, carverBiomeRegion, possibleBiomes).thenApply(chunk -> {
+            applyAtHexBorders(chunk, randomState, (cursor, placed) -> {
+                // Bottom Border
+                for (int y = placed.minY; y <= placed.borderMinY; y++) {
+                    final Block block = chunk.getBlockState(cursor.setY(y)).getBlock();
+                    if (block != Blocks.BEDROCK) {
+                        chunk.setBlockState(cursor, placed.borderMinState);
+                    }
                 }
-            }
 
-            // Between Borders
-            for (int y = placed.borderMinY + 1; y < placed.borderMaxY; y++) {
-                chunk.setBlockState(cursor.setY(y), Blocks.AIR.defaultBlockState());
-            }
-
-            // Top Border
-            for (int y = placed.borderMaxY; y <= placed.maxY; y++) {
-                final Block block = chunk.getBlockState(cursor.setY(y)).getBlock();
-                if (block != Blocks.BEDROCK) {
-                    chunk.setBlockState(cursor, placed.borderMaxState);
+                // Between Borders
+                for (int y = placed.borderMinY + 1; y < placed.borderMaxY; y++) {
+                    chunk.setBlockState(cursor.setY(y), Blocks.AIR.defaultBlockState());
                 }
-            }
+
+                // Top Border
+                for (int y = placed.borderMaxY; y <= placed.maxY; y++) {
+                    final Block block = chunk.getBlockState(cursor.setY(y)).getBlock();
+                    if (block != Blocks.BEDROCK) {
+                        chunk.setBlockState(cursor, placed.borderMaxState);
+                    }
+                }
+            });
+
+            return chunk;
         });
     }
 
     @Override
-    public int getBaseHeight(int x, int z, Heightmap.Types type, LevelHeightAccessor level, RandomState state) {
-        HexRandomState.modify(state, settings.value(), hexSettings);
-        return super.getBaseHeight(x, z, type, level, state);
+    public NoiseColumn getBaseColumn(int blockX, int blockZ, LevelHeightAccessor heightAccessor, RandomState randomState) {
+        HexRandomState.modify(randomState, settings.value(), hexSettings);
+        return super.getBaseColumn(blockX, blockZ, heightAccessor, randomState);
     }
 
     @Override
-    public void addDebugScreenInfo(List<String> result, RandomState state, BlockPos pos, SamplerContext samplerContext) {
+    public void addDebugScreenInfo(BiConsumer<String, String> addFact, RandomState randomState, BlockPos feetPos, SamplerContext samplerContext) {
         final double hexScale = hexSettings.biomeScale();
         final double hexSize = hexSettings.hexSize() * hexScale;
-        final Hex hex = Hex.blockToHex(pos.getX() * hexScale, pos.getZ() * hexScale, hexSize);
-        final PlacedHex placed = placeHex(hex, state, null, pos.getY());
+        final Hex hex = Hex.blockToHex(feetPos.getX() * hexScale, feetPos.getZ() * hexScale, hexSize);
+        final PlacedHex placed = placeHex(hex, randomState, null, feetPos.getY());
 
-        result.add(String.format("Hex (%d, %d) at %s : H%d B%d-%d", hex.q(), hex.r(), placed.biome().unwrap().map(ResourceKey::identifier, e -> "[unregistered biome]"), (int) placed.preliminaryHeight, placed.borderMinY, placed.borderMaxY));
-        super.addDebugScreenInfo(result, state, pos, samplerContext);
+        addFact.accept("Hex", String.format("Hex (%d, %d) at %s : H%d B%d-%d", hex.q(), hex.r(), placed.biome().unwrap().map(ResourceKey::identifier, e -> "[unregistered biome]"), (int) placed.preliminaryHeight, placed.borderMinY, placed.borderMaxY));
+        super.addDebugScreenInfo(addFact, randomState, feetPos, samplerContext);
     }
 
-    private void applyAtHexBorders(ChunkAccess chunk, RandomState state, NoiseChunk noiseChunk, ColumnApplier applier) {
+    private void applyAtHexBorders(ChunkAccess chunk, RandomState state, ColumnApplier applier) {
         final Map<Hex, PlacedHex> cachedBiomesByHex = new HashMap<>();
         final ChunkPos chunkPos = chunk.getPos();
         final int blockX = chunkPos.getMinBlockX(), blockZ = chunkPos.getMinBlockZ();
@@ -143,9 +141,9 @@ public class HexChunkGenerator extends NoiseBasedChunkGenerator {
                 final Hex hex = Hex.blockToHex(x * hexScale, z * hexScale, hexSize);
                 final Hex adjacentHex = hex.adjacent(x * hexScale, z * hexScale);
 
-                final PlacedHex placed = cachedBiomesByHex.computeIfAbsent(hex, k -> placeHex(k, state, noiseChunk, 0));
+                final PlacedHex placed = cachedBiomesByHex.computeIfAbsent(hex, k -> placeHex(k, state, chunk, 0));
                 if (hex.radius(x * hexScale, z * hexScale) >= hexBorder) {
-                    final PlacedHex adjacentPlacedHex = cachedBiomesByHex.computeIfAbsent(adjacentHex, k -> placeHex(k, state, noiseChunk, 0));
+                    final PlacedHex adjacentPlacedHex = cachedBiomesByHex.computeIfAbsent(adjacentHex, k -> placeHex(k, state, chunk, 0));
                     if (placed.biome != adjacentPlacedHex.biome) {
                         cursor.setX(x).setZ(z);
                         applier.apply(cursor, placed);
@@ -155,7 +153,7 @@ public class HexChunkGenerator extends NoiseBasedChunkGenerator {
         }
     }
 
-    private PlacedHex placeHex(Hex hex, RandomState state, @Nullable NoiseChunk noiseChunk, int backupSurfaceY) {
+    private PlacedHex placeHex(Hex hex, RandomState state, @Nullable ChunkAccess noiseChunk, int backupSurfaceY) {
         final BlockPos center = hex.center();
         final double hexScale = hexSettings.biomeScale();
         final int quartX = QuartPos.fromBlock((int) (center.getX() / hexScale));

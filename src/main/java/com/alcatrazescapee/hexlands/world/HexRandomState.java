@@ -9,6 +9,7 @@ import com.google.common.cache.CacheBuilder;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Interval;
+import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -48,14 +49,22 @@ public record HexRandomState(RandomState state, NoiseRouter hexRouter) {
 
         return new NoiseGeneratorSettings(
                 value.noiseSettings(),
-                value.defaultBlock(),
                 value.defaultFluid(),
                 hexRouter,
                 value.materialRule(),
                 value.spawnTarget(),
                 value.seaLevel(),
                 value.disableMobGeneration(),
-                value.aquifers(),
+                value.aquifers().map(config -> {
+                    return new Aquifer.Config(
+                            rewriteRule[0].rewrite(config.barrierNoise()),
+                            rewriteRule[0].rewrite(config.fluidLevelFloodednessNoise()),
+                            rewriteRule[0].rewrite(config.fluidLevelSpreadNoise()),
+                            rewriteRule[0].rewrite(config.lavaNoise()),
+                            rewriteRule[0].rewrite(config.exclusion()),
+                            rewriteRule[0].rewrite(config.surfaceLevel())
+                    );
+                }),
                 value.useLegacyRandomSource(),
                 value.debugFunctions()
         );
@@ -99,7 +108,7 @@ public record HexRandomState(RandomState state, NoiseRouter hexRouter) {
     }
 
     private static boolean isNoiseDensityFunction(DensityFunction f) {
-        return f instanceof NoiseFunction;// || f instanceof ShiftFunction || f instanceof ShiftedNoiseFunction;
+        return f instanceof NoiseFunction;
     }
 
     private static DensityFunction sampleHexCenter(HexSettings hexSettings, DensityFunction function) {
